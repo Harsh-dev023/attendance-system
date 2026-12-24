@@ -1,0 +1,41 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: attendance-config
+  namespace: attendance
+data:
+  ENVIRONMENT: production
+  DB_INIT: skip            # the backend's init container runs the migrations
+  TIMEZONE: Asia/Kolkata
+  ON_TIME_UNTIL: "09:30"
+  LATE_UNTIL: "12:00"
+  SCHOOL_DAYS: "01234"
+  COOLDOWN_MINUTES: "10"
+  MATCH_THRESHOLD: "0.40"
+  LIVENESS_ACTION: flag
+  COOKIE_SECURE: "true"    # the ingress serves https
+  REDIS_URL: redis://redis:6379/0
+  MEDIA_DIR: /data/media
+  FORWARDED_ALLOW_IPS: "*" # only the dashboard's nginx reaches the backend Service
+---
+# Example only. Create the real secret with:
+#   kubectl -n attendance create secret generic attendance-secrets \
+#     --from-literal=SECRET_KEY=... --from-literal=ADMIN_PASSWORD=... \
+#     --from-literal=WORKER_API_KEY=... --from-literal=POSTGRES_PASSWORD=... \
+#     --from-literal=PHOTO_ENCRYPTION_KEY=... \
+#     --from-literal=DATABASE_URL=postgresql+psycopg://attendance:<pw>@postgres:5432/attendance
+# ENVIRONMENT=production makes the backend refuse to start while these are still defaults.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: attendance-secrets
+  namespace: attendance
+type: Opaque
+stringData:
+  SECRET_KEY: change-me
+  ADMIN_USERNAME: admin
+  ADMIN_PASSWORD: change-me
+  WORKER_API_KEY: change-me
+  POSTGRES_PASSWORD: change-me
+  PHOTO_ENCRYPTION_KEY: ""
+  DATABASE_URL: postgresql+psycopg://attendance:change-me@postgres:5432/attendance

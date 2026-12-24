@@ -1,0 +1,6 @@
+# Desktop build: includes the GUI so --display can open a preview window.
+# The Docker image swaps this for opencv-python-headless.
+opencv-python>=4.9
+numpy>=1.26
+requests>=2.31
+certifi>=2024.2

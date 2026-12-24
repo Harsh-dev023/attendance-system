@@ -1,0 +1,79 @@
+# Local full stack: postgres, redis, backend, dashboard, and an optional camera worker.
+#   cp .env.example .env   (and change the secrets)
+#   docker compose up --build                      -> dashboard + API on http://localhost:8080
+#   docker compose --profile camera up --build     -> also starts a worker reading CAMERA_SOURCE
+# Everything, including camera workers on other machines, talks to the backend through
+# the dashboard's nginx on port 8080 (API_URL=http://<this machine>:8080).
+# Docker on macOS cannot reach the laptop webcam: run the worker natively for that (see README).
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: attendance
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-attendance}
+      POSTGRES_DB: attendance
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U attendance"]
+      interval: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+
+  backend:
+    build: ./backend
+    environment:
+      ENVIRONMENT: ${ENVIRONMENT:-development}
+      DATABASE_URL: postgresql+psycopg://attendance:${POSTGRES_PASSWORD:-attendance}@postgres:5432/attendance
+      DB_INIT: migrate
+      REDIS_URL: redis://redis:6379/0
+      SECRET_KEY: ${SECRET_KEY:-dev-secret-change-me}
+      ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-admin}
+      WORKER_API_KEY: ${WORKER_API_KEY:-change-me}
+      PHOTO_ENCRYPTION_KEY: ${PHOTO_ENCRYPTION_KEY:-}
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      TIMEZONE: ${TIMEZONE:-Asia/Kolkata}
+      ON_TIME_UNTIL: ${ON_TIME_UNTIL:-09:30}
+      LATE_UNTIL: ${LATE_UNTIL:-12:00}
+      SCHOOL_DAYS: ${SCHOOL_DAYS:-01234}
+      MATCH_THRESHOLD: ${MATCH_THRESHOLD:-0.40}
+      LIVENESS_ACTION: ${LIVENESS_ACTION:-flag}
+      MEDIA_DIR: /data/media
+      # Only nginx can reach this container, so trust its X-Forwarded-For (nginx overwrites it).
+      FORWARDED_ALLOW_IPS: "*"
+    volumes: [media:/data/media]
+    # No published port: reach the API through the dashboard on :8080/api.
+    expose: ["8000"]
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_started }
+    restart: unless-stopped
+
+  dashboard:
+    build: ./dashboard
+    environment:
+      BACKEND_HOST: backend
+    ports: ["8080:80"]
+    depends_on: [backend]
+    restart: unless-stopped
+
+  camera-worker:
+    build: ./camera-worker
+    profiles: [camera]
+    environment:
+      WORKER_MODE: api
+      API_URL: http://dashboard
+      WORKER_API_KEY: ${CAMERA_KEY:-${WORKER_API_KEY:-change-me}}
+      CAMERA_NAME: ${CAMERA_NAME:-camera-1}
+      CAMERA_SOURCE: ${CAMERA_SOURCE:-rtsp://user:pass@192.168.1.20:554/stream1}
+      DATA_DIR: /data
+    volumes: [worker-data:/data]  # the offline event queue and cached gallery survive restarts
+    depends_on: [dashboard]
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  media:
+  worker-data:

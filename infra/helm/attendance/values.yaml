@@ -1,0 +1,47 @@
+image:
+  registry: ghcr.io/OWNER
+  tag: latest
+  pullPolicy: IfNotPresent
+
+config:
+  environment: production        # refuses to start with default secrets
+  timezone: Asia/Kolkata
+  onTimeUntil: "09:30"           # defaults for people without a class timetable
+  lateUntil: "12:00"
+  schoolDays: "01234"            # 0=Monday ... 6=Sunday
+  cooldownMinutes: 10
+  matchThreshold: "0.40"         # calibrate with camera-worker/scripts/calibrate_threshold.py
+  livenessAction: flag           # flag | enforce
+  cookieSecure: "true"           # the ingress serves https
+
+# Name of an existing Secret with SECRET_KEY, ADMIN_USERNAME, ADMIN_PASSWORD, WORKER_API_KEY,
+# PHOTO_ENCRYPTION_KEY, DATABASE_URL and optionally SMTP_* (see infra/k8s/configmaps/app-config.yaml).
+existingSecret: attendance-secrets
+
+# Postgres and Redis are expected to exist (use the manifests in infra/k8s or a managed service).
+redisUrl: redis://redis:6379/0
+
+backend:
+  # Keep at 1 unless kiosks get session affinity: kiosk sessions and the login limiter are in memory.
+  replicas: 1
+  mediaStorage: 5Gi
+  mediaAccessMode: ReadWriteOnce
+
+dashboard:
+  replicas: 2
+
+jobs:
+  notifyAbsentees: { enabled: true, schedule: "30 12 * * 1-5" }
+  purgeInactive: { enabled: true, schedule: "0 3 * * 0" }
+
+ingress:
+  enabled: true
+  className: nginx
+  host: attendance.example.com
+  tlsSecret: ""                  # a TLS secret for the host; browsers only allow the camera on https
+
+# One worker per camera. Each camera's Secret holds CAMERA_SOURCE (the RTSP URL with its password)
+# and WORKER_API_KEY (the key from Cameras > Issue key in the dashboard).
+cameras: []
+#  - name: gate
+#    secret: camera-gate

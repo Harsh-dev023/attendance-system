@@ -1,0 +1,10 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - namespace.yaml
+  - configmaps/app-config.yaml
+  - postgres/postgres.yaml
+  - redis/redis.yaml
+  - backend/backend.yaml
+  - dashboard/dashboard.yaml
+  - camera-worker/camera-worker.yaml

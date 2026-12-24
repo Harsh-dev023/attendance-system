@@ -1,0 +1,74 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: backend } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12", cache: pip, cache-dependency-path: backend/requirements*.txt }
+      - run: pip install -r requirements-dev.txt
+      - run: pytest -q -m "not integration"
+      # The models must match the migrations: fails if a model change has no migration.
+      - run: DATABASE_URL=sqlite:///./ci.db alembic upgrade head && DATABASE_URL=sqlite:///./ci.db alembic check
+
+  camera-worker:
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: camera-worker } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12", cache: pip, cache-dependency-path: camera-worker/requirements*.txt }
+      - run: pip install opencv-python-headless numpy requests certifi pytest
+      - run: pytest -q -m "not integration"
+
+  # Real face models on the OpenCV sample photos (public test images, not real users).
+  integration:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12", cache: pip, cache-dependency-path: "**/requirements*.txt" }
+      - run: pip install -r backend/requirements-dev.txt
+      - run: python scripts/fetch_test_faces.py
+      - run: cd camera-worker && python -m worker download-models
+      - run: cd backend && python -m app.download_models
+      - run: cd backend && pytest -q -m integration
+      - run: cd camera-worker && pytest -q -m integration
+
+  dashboard:
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: dashboard } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20, cache: npm, cache-dependency-path: dashboard/package-lock.json }
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+
+  images:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [backend, camera-worker, integration, dashboard]
+    runs-on: ubuntu-latest
+    permissions: { contents: read, packages: write }
+    strategy:
+      matrix:
+        service: [backend, camera-worker, dashboard]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/login-action@v3
+        with: { registry: ghcr.io, username: "${{ github.actor }}", password: "${{ secrets.GITHUB_TOKEN }}" }
+      - uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.service }}
+          push: true
+          tags: |
+            ghcr.io/${{ github.repository_owner }}/attendance-${{ matrix.service }}:latest
+            ghcr.io/${{ github.repository_owner }}/attendance-${{ matrix.service }}:${{ github.sha }}

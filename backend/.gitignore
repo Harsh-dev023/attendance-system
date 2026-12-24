@@ -1,0 +1,6 @@
+models/*.onnx
+media/
+*.db
+__pycache__/
+.venv/
+tests/fixtures/

@@ -1,0 +1,82 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ .Release.Name }}-media
+spec:
+  accessModes: [{{ .Values.backend.mediaAccessMode }}]
+  resources:
+    requests:
+      storage: {{ .Values.backend.mediaStorage }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}-backend
+spec:
+  selector: { app: {{ .Release.Name }}-backend }
+  ports: [{ port: 8000 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}-backend
+spec:
+  replicas: {{ .Values.backend.replicas }}
+  strategy: { type: Recreate }
+  selector:
+    matchLabels: { app: {{ .Release.Name }}-backend }
+  template:
+    metadata:
+      labels: { app: {{ .Release.Name }}-backend }
+    spec:
+      securityContext: { runAsNonRoot: true, runAsUser: 10001, fsGroup: 10001 }
+      initContainers:
+        - name: migrate
+          image: {{ include "attendance.image" (dict "root" . "name" "backend") }}
+          command: ["alembic", "upgrade", "head"]
+          {{- include "attendance.backendEnv" . | indent 10 }}
+      containers:
+        - name: backend
+          image: {{ include "attendance.image" (dict "root" . "name" "backend") }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports: [{ containerPort: 8000 }]
+          {{- include "attendance.backendEnv" . | indent 10 }}
+          readinessProbe:
+            httpGet: { path: /api/health, port: 8000 }
+          livenessProbe:
+            httpGet: { path: /api/health, port: 8000 }
+            initialDelaySeconds: 20
+          resources: { requests: { cpu: 200m, memory: 384Mi }, limits: { memory: 1Gi } }
+          volumeMounts: [{ name: media, mountPath: /data/media }]
+      volumes:
+        - name: media
+          persistentVolumeClaim: { claimName: {{ .Release.Name }}-media }
+{{- range $job, $cfg := dict "notify-absentees" .Values.jobs.notifyAbsentees "purge-inactive" .Values.jobs.purgeInactive }}
+{{- if $cfg.enabled }}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ $.Release.Name }}-{{ $job }}
+spec:
+  schedule: {{ $cfg.schedule | quote }}
+  timeZone: {{ $.Values.config.timezone | quote }}
+  concurrencyPolicy: Forbid
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      template:
+        spec:
+          restartPolicy: Never
+          securityContext: { runAsNonRoot: true, runAsUser: 10001, fsGroup: 10001 }
+          containers:
+            - name: {{ $job }}
+              image: {{ include "attendance.image" (dict "root" $ "name" "backend") }}
+              command: ["python", "-m", "app.cli", {{ $job | quote }}]
+              {{- include "attendance.backendEnv" $ | indent 14 }}
+              volumeMounts: [{ name: media, mountPath: /data/media }]
+          volumes:
+            - name: media
+              persistentVolumeClaim: { claimName: {{ $.Release.Name }}-media }
+{{- end }}
+{{- end }}

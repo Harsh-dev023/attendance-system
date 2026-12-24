@@ -1,0 +1,102 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: { name: backend-media, namespace: attendance }
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: { requests: { storage: 5Gi } }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: backend, namespace: attendance }
+spec:
+  selector: { app: backend }
+  ports: [{ port: 8000 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: backend, namespace: attendance }
+spec:
+  # One replica: kiosk sessions and the login rate limiter live in process memory. To run more,
+  # give the media volume ReadWriteMany storage and route each kiosk to one pod (session affinity).
+  replicas: 1
+  strategy: { type: Recreate }
+  selector: { matchLabels: { app: backend } }
+  template:
+    metadata: { labels: { app: backend } }
+    spec:
+      securityContext: { runAsNonRoot: true, runAsUser: 10001, fsGroup: 10001 }
+      initContainers:
+        - name: migrate
+          image: ghcr.io/OWNER/attendance-backend:latest
+          command: ["alembic", "upgrade", "head"]
+          envFrom:
+            - configMapRef: { name: attendance-config }
+            - secretRef: { name: attendance-secrets }
+      containers:
+        - name: backend
+          image: ghcr.io/OWNER/attendance-backend:latest
+          ports: [{ containerPort: 8000 }]
+          envFrom:
+            - configMapRef: { name: attendance-config }
+            - secretRef: { name: attendance-secrets }
+          readinessProbe:
+            httpGet: { path: /api/health, port: 8000 }
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /api/health, port: 8000 }
+            initialDelaySeconds: 20
+            periodSeconds: 20
+          resources: { requests: { cpu: 200m, memory: 384Mi }, limits: { memory: 1Gi } }
+          volumeMounts: [{ name: media, mountPath: /data/media }]
+      volumes:
+        - name: media
+          persistentVolumeClaim: { claimName: backend-media }
+---
+# Emails each teacher the absentees of their classes on school days (SMTP_* in the secret;
+# without SMTP_HOST the messages are only logged).
+apiVersion: batch/v1
+kind: CronJob
+metadata: { name: notify-absentees, namespace: attendance }
+spec:
+  schedule: "30 12 * * 1-5"
+  timeZone: Asia/Kolkata
+  concurrencyPolicy: Forbid
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      template:
+        spec:
+          restartPolicy: Never
+          containers:
+            - name: notify
+              image: ghcr.io/OWNER/attendance-backend:latest
+              command: ["python", "-m", "app.cli", "notify-absentees"]
+              envFrom:
+                - configMapRef: { name: attendance-config }
+                - secretRef: { name: attendance-secrets }
+---
+# Deletes people (faces, photos, history) inactive for longer than RETENTION_INACTIVE_DAYS.
+apiVersion: batch/v1
+kind: CronJob
+metadata: { name: purge-inactive, namespace: attendance }
+spec:
+  schedule: "0 3 * * 0"
+  timeZone: Asia/Kolkata
+  concurrencyPolicy: Forbid
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      template:
+        spec:
+          restartPolicy: Never
+          containers:
+            - name: purge
+              image: ghcr.io/OWNER/attendance-backend:latest
+              command: ["python", "-m", "app.cli", "purge-inactive"]
+              envFrom:
+                - configMapRef: { name: attendance-config }
+                - secretRef: { name: attendance-secrets }
+              volumeMounts: [{ name: media, mountPath: /data/media }]
+          volumes:
+            - name: media
+              persistentVolumeClaim: { claimName: backend-media }

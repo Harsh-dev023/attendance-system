@@ -1,0 +1,18 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-config
+data:
+  ENVIRONMENT: {{ .Values.config.environment | quote }}
+  DB_INIT: skip
+  TIMEZONE: {{ .Values.config.timezone | quote }}
+  ON_TIME_UNTIL: {{ .Values.config.onTimeUntil | quote }}
+  LATE_UNTIL: {{ .Values.config.lateUntil | quote }}
+  SCHOOL_DAYS: {{ .Values.config.schoolDays | quote }}
+  COOLDOWN_MINUTES: {{ .Values.config.cooldownMinutes | quote }}
+  MATCH_THRESHOLD: {{ .Values.config.matchThreshold | quote }}
+  LIVENESS_ACTION: {{ .Values.config.livenessAction | quote }}
+  COOKIE_SECURE: {{ .Values.config.cookieSecure | quote }}
+  REDIS_URL: {{ .Values.redisUrl | quote }}
+  MEDIA_DIR: /data/media
+  FORWARDED_ALLOW_IPS: "*"

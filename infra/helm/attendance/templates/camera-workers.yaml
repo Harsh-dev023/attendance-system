@@ -1,0 +1,36 @@
+{{- range .Values.cameras }}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $.Release.Name }}-camera-{{ .name }}
+spec:
+  replicas: 1
+  serviceName: {{ $.Release.Name }}-camera-{{ .name }}
+  selector:
+    matchLabels: { app: {{ $.Release.Name }}-camera, camera: {{ .name }} }
+  template:
+    metadata:
+      labels: { app: {{ $.Release.Name }}-camera, camera: {{ .name }} }
+    spec:
+      securityContext: { runAsNonRoot: true, runAsUser: 10001, fsGroup: 10001 }
+      containers:
+        - name: worker
+          image: {{ include "attendance.image" (dict "root" $ "name" "camera-worker") }}
+          imagePullPolicy: {{ $.Values.image.pullPolicy }}
+          args: ["run"]
+          env:
+            - { name: WORKER_MODE, value: api }
+            - { name: API_URL, value: "http://{{ $.Release.Name }}-backend:8000" }
+            - { name: CAMERA_NAME, value: {{ .name | quote }} }
+            - { name: DATA_DIR, value: /data }
+          envFrom:
+            - secretRef: { name: {{ required "each camera needs a secret (CAMERA_SOURCE, WORKER_API_KEY)" .secret }} }
+          resources: { requests: { cpu: 500m, memory: 384Mi }, limits: { memory: 1Gi } }
+          volumeMounts: [{ name: data, mountPath: /data }]
+  volumeClaimTemplates:
+    - metadata: { name: data }
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources: { requests: { storage: 200Mi } }
+{{- end }}

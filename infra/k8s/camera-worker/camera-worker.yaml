@@ -1,0 +1,43 @@
+# One StatefulSet per IP camera. Copy this block and change the name, CAMERA_NAME and the secret.
+# Keep replicas at 1: two workers on one camera would double-report. The volume keeps the
+# offline event queue and cached gallery across restarts.
+#   kubectl -n attendance create secret generic camera-gate \
+#     --from-literal=CAMERA_SOURCE='rtsp://user:pass@192.168.1.64:554/Streaming/Channels/102' \
+#     --from-literal=WORKER_API_KEY='<key from Cameras > Issue key>'
+apiVersion: v1
+kind: Secret
+metadata: { name: camera-gate, namespace: attendance }
+type: Opaque
+stringData:
+  CAMERA_SOURCE: rtsp://user:pass@192.168.1.20:554/stream1
+  WORKER_API_KEY: change-me
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata: { name: camera-gate, namespace: attendance }
+spec:
+  replicas: 1
+  serviceName: camera-gate
+  selector: { matchLabels: { app: camera-worker, camera: gate } }
+  template:
+    metadata: { labels: { app: camera-worker, camera: gate } }
+    spec:
+      securityContext: { runAsNonRoot: true, runAsUser: 10001, fsGroup: 10001 }
+      containers:
+        - name: worker
+          image: ghcr.io/OWNER/attendance-camera-worker:latest
+          args: ["run"]
+          env:
+            - { name: WORKER_MODE, value: api }
+            - { name: API_URL, value: "http://backend:8000" }
+            - { name: CAMERA_NAME, value: gate }
+            - { name: DATA_DIR, value: /data }
+          envFrom:
+            - secretRef: { name: camera-gate }
+          resources: { requests: { cpu: 500m, memory: 384Mi }, limits: { memory: 1Gi } }
+          volumeMounts: [{ name: data, mountPath: /data }]
+  volumeClaimTemplates:
+    - metadata: { name: data }
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources: { requests: { storage: 200Mi } }
